@@ -1,0 +1,489 @@
+* { box-sizing: border-box; }
+html, body {
+    height: 100dvh; overflow: hidden; margin: 0; padding: 0;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: radial-gradient(ellipse at center, #17613e 0%, #0b3828 65%, #06251b 100%);
+    color: #f8f5e9;
+}
+.container {
+    height: 100dvh; max-width: 100%; margin: 0; padding: 8px;
+    display: flex; flex-direction: column; justify-content: center;
+}
+.container > h1, .container > p { display: none; }
+.container:has(.mesa-jogo) > h1,
+.container:has(.mesa-jogo) > p { display: none; }
+
+#tela-inicial {
+    background: linear-gradient(145deg, #15563b, #10432f);
+    border: 2px solid #b99a48; border-radius: 14px;
+    padding: 12px; margin: 0 auto; width: 98%;
+    max-width: 1400px; height: calc(100dvh - 16px);
+    display: flex; flex-direction: column;
+    overflow-y: auto;
+}
+#tela-inicial:has(.mesa-jogo) {
+    overflow: hidden; padding: 8px;
+}
+h1 { font-size: 28px; color: #f5d778; text-align: center; }
+h2 { color: #f5d778; font-size: 20px; margin: 8px 0; text-align: center; }
+h3 { color: #f3d987; font-size: 16px; margin: 6px 0; text-align: center; }
+p { line-height: 1.3; margin: 4px 0; text-align: center; }
+
+button {
+    background: linear-gradient(145deg, #f8df91, #d9ae46);
+    color: #263b26; border: 1px solid #ffe9a9;
+    padding: 10px 18px; border-radius: 8px;
+    font-weight: 800; cursor: pointer; margin: 4px;
+    box-shadow: 0 3px 6px #0005;
+}
+button:hover { background: linear-gradient(145deg, #fff0b8, #f0cf72); }
+
+input, select {
+    padding: 8px 12px; border-radius: 7px;
+    border: 2px solid #b99a48; background: #fffdf5;
+    color: #263b26; font-size: 14px; margin: 4px;
+}
+
+/* MESA DO JOGO - layout em 3 faixas */
+.mesa-jogo {
+    height: 100%; display: flex; flex-direction: column;
+    justify-content: space-between; gap: 6px;
+}
+.area-superior { display: flex; flex-direction: column; gap: 4px; }
+.info-partida { font-size: 13px; color: #f5d778; text-align: center; }
+
+.placar-jogadores {
+    display: flex; justify-content: center; flex-wrap: wrap; gap: 6px;
+}
+.cartao-jogador {
+    display: flex; flex-direction: row; align-items: center; justify-content: space-around;
+    gap: 6px; padding: 6px 10px; min-width: 110px;
+    background: linear-gradient(145deg, #15563b, #0b3828);
+    border: 1px solid #b99a48; border-radius: 10px;
+}
+.cartao-jogador strong { color: #f5d778; font-size: 13px; }
+.pontos-jogador { color: #fff; font-size: 14px; font-weight: 900; }
+.jogador-da-vez {
+    border: 2px solid #f5d778;
+    box-shadow: 0 0 8px #f5d77880;
+}
+.indicador-vez {
+    background: #f5d778; color: #183b29;
+    padding: 2px 8px; border-radius: 12px;
+    font-size: 10px; font-weight: 900;
+}
+
+/* CENTRO: mesa + baralho lado a lado */
+.area-central {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    gap: 12px; min-height: 0;
+}
+.cartas-mesa {
+    flex: 1; display: flex; flex-wrap: wrap; justify-content: center;
+    align-items: center; gap: 6px; padding: 8px;
+    background: #092d20; border: 1px solid #b99a48; border-radius: 10px;
+    max-height: 220px; overflow-y: auto;
+}
+.area-baralho {
+    display: flex; flex-direction: column; align-items: center;
+    gap: 6px; padding: 8px;
+    background: #092d20; border: 1px solid #b99a48; border-radius: 10px;
+}
+.monte-cartas { min-width: 70px; min-height: 105px; }
+.info-baralho { color: #f5d778; font-size: 12px; text-align: center; }
+.info-baralho span { display: block; color: #fff; }
+
+/* RODAPÉ: mão + botões */
+.area-inferior {
+    background: #092d20; border: 1px solid #b99a48;
+    border-radius: 10px; padding: 6px;
+}
+.controles-jogador {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.cartas-mao {
+    display: flex; gap: 6px; margin: 0; padding: 4px;
+    background: transparent; border: none;
+}
+.turno-atual { font-size: 12px; color: #f5d778; text-align: center; margin-top: 2px; }
+
+/* CARTAS */
+.carta {
+    position: relative; display: inline-flex; flex-direction: column;
+    justify-content: space-between; align-items: center;
+    width: 68px; height: 104px; padding: 5px;
+    background: linear-gradient(135deg, #fffef8, #eee9d9);
+    border: 2px solid #c6a653; border-radius: 9px;
+    box-shadow: 0 3px 6px #0008; cursor: pointer;
+    user-select: none; transition: transform 0.15s;
+}
+.carta.vermelha { color: #c51d2c; }
+.carta.preta { color: #171717; }
+.carta.selecionada {
+    border: 3px solid #f5ca52; background: #fff9df;
+    transform: translateY(-10px);
+    box-shadow: 0 6px 14px #0009, 0 0 8px #f5ca52;
+}
+.carta-topo { width: 100%; display: flex; justify-content: space-between; }
+.carta-nome { font-size: 14px; font-weight: 900; }
+.carta-naipe { font-size: 16px; font-weight: bold; }
+.carta-simbolo { font-size: 36px; line-height: 1; }
+.carta-valor { align-self: flex-end; font-size: 12px; font-weight: bold; }
+
+.carta-figura {
+    background: linear-gradient(145deg, #fffef5, #e9dfc2);
+    border: 3px double #b8953e;
+}
+.medalhao-figura {
+    width: 52px; height: 58px; display: flex; flex-direction: column;
+    justify-content: center; align-items: center;
+    border: 3px double #b58b32; border-radius: 50%;
+    background: radial-gradient(circle, #fff8df, #dfc078);
+}
+.letra-figura { font-family: Georgia, serif; font-size: 26px; font-weight: bold; }
+.naipe-figura { font-size: 20px; }
+.carta-figura.vermelha .letra-figura,
+.carta-figura.vermelha .naipe-figura { color: #b51e2b; }
+.carta-figura.preta .letra-figura,
+.carta-figura.preta .naipe-figura { color: #202020; }
+
+/* VERSO */
+.carta-verso {
+    background: radial-gradient(circle, #19764d, #032c1d) !important;
+    border: 3px solid #d5b45b !important; color: #f5d778 !important;
+    cursor: default;
+}
+.verso-moldura {
+    width: 100%; height: 100%; display: flex; flex-direction: column;
+    justify-content: space-evenly; align-items: center;
+    border: 1px solid #d9b75c; border-radius: 5px;
+}
+.verso-ornamento { font-size: 14px; }
+.verso-titulo { font-size: 10px; font-weight: 900; letter-spacing: 1px; }
+.verso-numero { font-size: 14px; font-weight: bold; }
+.verso-simbolo { font-size: 22px; }
+.verso-ornamento.inferior { transform: rotate(180deg); }
+
+/* TABELAS */
+table {
+    width: 100%; border-collapse: collapse; margin: 8px auto;
+    background: #f8f5e9; color: #243c2d; font-size: 13px;
+}
+th { background: #c5a34d; color: #172d20; padding: 8px 5px; }
+td { padding: 6px 5px; border: 1px solid #d7d1bd; }
+tr:nth-child(even) { background: #eae5d5; }
+
+/* CELULAR */
+@media (max-width: 600px) {
+    .area-central { flex-direction: column; gap: 4px; }
+    .area-baralho { flex-direction: row; padding: 4px 8px; }
+    .monte-cartas { display: none; }
+    .controles-jogador { flex-wrap: wrap; }
+    .cartas-mao { order: -1; width: 100%; justify-content: center; }
+    .carta { width: 58px; height: 88px; }
+    .carta-nome { font-size: 12px; }
+    .carta-simbolo { font-size: 28px; }
+    .medalhao-figura { width: 42px; height: 48px; }
+    .letra-figura { font-size: 20px; }
+    .naipe-figura { font-size: 16px; }
+    button { padding: 8px 12px; font-size: 12px; }
+}
+/* MULTIPLAYER */
+.opcoes-inicio {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 15px;
+    margin: 20px 0;
+}
+
+.separador {
+    color: #f5d778;
+    font-weight: bold;
+    font-size: 18px;
+}
+
+.entrar-sala {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+
+.info-link {
+    margin-top: 20px;
+    padding: 15px;
+    background: #092d20;
+    border-radius: 10px;
+}
+
+.info-link input {
+    width: 100%;
+    max-width: 500px;
+    margin: 10px 0;
+}
+
+.configuracoes-sala {
+    margin: 20px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.configuracoes-sala label {
+    color: #f5d778;
+    font-weight: bold;
+}
+
+#lista-jogadores-espera {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin: 20px 0;
+}
+
+.status-jogador {
+    font-size: 12px;
+    color: #fff;
+    background: #092d20;
+    padding: 3px 8px;
+    border-radius: 10px;
+}
+
+.cartas-mao .carta-verso {
+    background: radial-gradient(circle, #19764d, #032c1d) !important;
+    border: 3px solid #d5b45b !important;
+}
+/* ==========================================
+OVERLAY DE ANIMAÇÃO DE JOGADA
+========================================== */
+#overlay-jogada {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    pointer-events: none;   /* ✅ NUNCA bloqueia cliques */
+    animation: aparecer 0.3s ease-out;
+}
+
+#overlay-jogada.sumindo {
+    animation: sumir 0.5s ease-in forwards;
+}
+
+@keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sumir { from { opacity: 1; } to { opacity: 0; } }
+
+.animacao-container {
+    text-align: center;
+    animation: subir 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes subir {
+    from { transform: translateY(50px) scale(0.5); opacity: 0; }
+    to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.animacao-jogador {
+    font-size: 24px;
+    font-weight: 900;
+    color: #f5d778;
+    text-shadow: 2px 2px 4px #000;
+    margin-bottom: 5px;
+}
+
+.animacao-acao {
+    font-size: 32px;
+    font-weight: 900;
+    color: #fff;
+    text-shadow: 2px 3px 6px #000, 0 0 20px #f5d778;
+    margin-bottom: 20px;
+    letter-spacing: 2px;
+}
+
+.animacao-cartas {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.carta-animada {
+    width: 90px;
+    height: 130px;
+    background: linear-gradient(135deg, #fffef8, #eee9d9);
+    border: 3px solid #c6a653;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px;
+    box-shadow: 0 8px 20px #0009;
+    animation: voarCarta 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.carta-animada.vermelha { color: #c51d2c; }
+.carta-animada.preta { color: #171717; }
+
+.carta-animada .carta-topo {
+    display: flex;
+    justify-content: space-between;
+    font-size: 18px;
+    font-weight: 900;
+}
+
+.carta-animada .carta-topo.inverte { transform: rotate(180deg); }
+
+.carta-animada .carta-centro {
+    font-size: 48px;
+    text-align: center;
+    line-height: 1;
+}
+
+@keyframes voarCarta {
+    0% { transform: translateY(-100px) rotate(-15deg) scale(0.3); opacity: 0; }
+    60% { transform: translateY(10px) rotate(5deg) scale(1.1); opacity: 1; }
+    100% { transform: translateY(0) rotate(0) scale(1); opacity: 1; }
+}
+
+.btn-som {
+    position: fixed;
+    top: 10px;
+    right: 10px;
+    z-index: 1000;
+    background: linear-gradient(145deg, #f8df91, #d9ae46);
+    border: 2px solid #ffe9a9;
+    border-radius: 50%;
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+    cursor: pointer;
+    padding: 0;
+    box-shadow: 0 3px 6px #0005;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-som:hover { transform: scale(1.1); }
+/* ==========================================
+BOTÃO DE SOM
+========================================== */
+.btn-som {
+    position: fixed;
+    top: 10px;
+    right: 10px;
+    z-index: 1000;
+    background: linear-gradient(145deg, #f8df91, #d9ae46);
+    border: 2px solid #ffe9a9;
+    border-radius: 50%;
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+    cursor: pointer;
+    padding: 0;
+    box-shadow: 0 3px 6px #0005;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.btn-som:hover { transform: scale(1.1); }
+
+/* ==========================================
+INDICADOR DE DISTRIBUIDOR
+========================================== */
+.cartao-jogador.distribuidor {
+    border: 2px solid #d5b45b;
+    background: linear-gradient(145deg, #1a6647, #0e4030);
+}
+.indicador-distribuidor {
+    background: #d5b45b;
+    color: #102719;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 1px;
+}
+
+/* ==========================================
+OVERLAY DE ANIMAÇÃO DE JOGADA
+========================================== */
+#overlay-jogada {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    pointer-events: none;
+    animation: aparecer 0.3s ease-out;
+}
+#overlay-jogada.sumindo { animation: sumir 0.5s ease-in forwards; }
+@keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sumir { from { opacity: 1; } to { opacity: 0; } }
+.animacao-container {
+    text-align: center;
+    animation: subir 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes subir {
+    from { transform: translateY(50px) scale(0.5); opacity: 0; }
+    to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.animacao-jogador {
+    font-size: 24px;
+    font-weight: 900;
+    color: #f5d778;
+    text-shadow: 2px 2px 4px #000;
+    margin-bottom: 5px;
+}
+.animacao-acao {
+    font-size: 32px;
+    font-weight: 900;
+    color: #fff;
+    text-shadow: 2px 3px 6px #000, 0 0 20px #f5d778;
+    margin-bottom: 20px;
+    letter-spacing: 2px;
+}
+.animacao-cartas {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.carta-animada {
+    width: 90px;
+    height: 130px;
+    background: linear-gradient(135deg, #fffef8, #eee9d9);
+    border: 3px solid #c6a653;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px;
+    box-shadow: 0 8px 20px #0009;
+    animation: voarCarta 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.carta-animada.vermelha { color: #c51d2c; }
+.carta-animada.preta { color: #171717; }
+.carta-animada .carta-topo {
+    display: flex;
+    justify-content: space-between;
+    font-size: 18px;
+    font-weight: 900;
+}
+.carta-animada .carta-topo.inverte { transform: rotate(180deg); }
+.carta-animada .carta-centro {
+    font-size: 48px;
+    text-align: center;
+    line-height: 1;
+}
+@keyframes voarCarta {
+    0% { transform: translateY(-100px) rotate(-15deg) scale(0.3); opacity: 0; }
+    60% { transform: translateY(10px) rotate(5deg) scale(1.1); opacity: 1; }
+    100% { transform: translateY(0) rotate(0) scale(1); opacity: 1; }
+}

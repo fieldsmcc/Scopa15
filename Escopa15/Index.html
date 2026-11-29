@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Escopa de 15 - Multiplayer</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <button class="btn-som" id="btn-som" title="Ativar/Desativar som">🔊</button>
+      <h1>🃏 ESCOPA DE 15</h1>
+      <p>Jogo de cartas italiano - Multiplayer Online</p>
+      <div id="tela-inicial">
+        <h2>Bem-vindo!</h2>
+        <div class="opcoes-inicio">
+          <button id="btn-criar-sala">CRIAR NOVA SALA</button>
+          <div class="separador">OU</div>
+          <div class="entrar-sala">
+            <input type="text" id="codigo-sala" placeholder="Código da sala (ex: ABC123)" />
+            <button id="btn-entrar-sala">ENTRAR NA SALA</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+      import { getDatabase, ref, onValue, set, update, get } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+
+      const firebaseConfig = {
+        apiKey: "AIzaSyCDipthtyJ0C8u8wdwgYvmxILFAxQga0D8",
+        authDomain: "escopa-de-15.firebaseapp.com",
+        databaseURL: "https://escopa-de-15-default-rtdb.firebaseio.com",
+        projectId: "escopa-de-15",
+        storageBucket: "escopa-de-15.firebasestorage.app",
+        messagingSenderId: "674679305678",
+        appId: "1:674679305678:web:2ac67610e6ebe9a451679f",
+      };
+
+      const app = initializeApp(firebaseConfig);
+      const db = getDatabase(app);
+
+      // ============================================
+      // ESTADO DO JOGO
+      // ============================================
+      let salaAtual = sessionStorage.getItem("escopa_sala") || null;
+      let jogadorId = sessionStorage.getItem("escopa_jogadorId") || null;
+      let criadorId = sessionStorage.getItem("escopa_criadorId") || null;
+      let jogadores = [];
+      let baralho = [];
+      let mesa = [];
+      let distribuicoes = 0;
+      let jogadorAtual = 0;
+      let cartaSelecionada = null;
+      let cartasMesaSelecionadas = [];
+      let limitePartida = 20;
+      let indiceDistribuidor = 0;
+      let proximoDistribuidor = null;
+      let ultimoCapturador = null;
+      let rodadaEncerrada = false;
+      let resultadoRodada = [];
+      let vencedorPartida = null;
+
+      const naipes = [
+        { nome: "Ouros", simbolo: "♦" }, { nome: "Copas", simbolo: "♥" },
+        { nome: "Espadas", simbolo: "♠" }, { nome: "Paus", simbolo: "♣" },
+      ];
+      const cartas = [
+        { nome: "Ás", valor: 1 }, { nome: "2", valor: 2 }, { nome: "3", valor: 3 },
+        { nome: "4", valor: 4 }, { nome: "5", valor: 5 }, { nome: "6", valor: 6 },
+        { nome: "7", valor: 7 }, { nome: "Dama", valor: 8 }, { nome: "Valete", valor: 9 },
+        { nome: "Rei", valor: 10 },
+      ];
+
+      // ============================================
+      // SISTEMA DE SOM
+      // ============================================
+      let audioCtx = null;
+      let somAtivo = sessionStorage.getItem("escopa_som") !== "off";
+
+      function getAudioCtx() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        return audioCtx;
+      }
+
+      function tocarNota(frequencia, duracao, tipo = "sine", volume = 0.3, atraso = 0) {
+        if (!somAtivo) return;
+        try {
+          const ctx = getAudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = tipo;
+          osc.frequency.value = frequencia;
+          gain.gain.setValueAtTime(0, ctx.currentTime + atraso);
+          gain.gain.linearRampToValueAtTime(volume, ctx.currentTime + atraso + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + atraso + duracao);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + atraso);
+          osc.stop(ctx.currentTime + atraso + duracao);
+        } catch (e) { console.warn("Som falhou:", e); }
+      }
+
+      function somClique() { tocarNota(800, 0.05, "square", 0.1); }
+      function somCaptura() { tocarNota(523, 0.15, "triangle", 0.25, 0); tocarNota(659, 0.2, "triangle", 0.25, 0.1); }
+      function somEscopa() {
+        const notas = [523, 659, 784, 1047];
+        notas.forEach((n, i) => tocarNota(n, 0.2, "triangle", 0.3, i * 0.12));
+        setTimeout(() => { tocarNota(1319, 0.4, "sine", 0.2); tocarNota(1568, 0.4, "sine", 0.15); }, 500);
+      }
+      function somJogada() {
+        if (!somAtivo) return;
+        try {
+          const ctx = getAudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(400, ctx.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(150, ctx.currentTime + 0.15);
+          gain.gain.setValueAtTime(0.15, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.2);
+        } catch (e) { console.warn("somJogada falhou:", e); }
+      }
+      function somDistribuicao() {
+        if (!somAtivo) return;
+        try {
+          const ctx = getAudioCtx();
+          const buffer = ctx.createBuffer(1, ctx.sampleRate * 0.6, ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < data.length; i++) {
+            const envelope = Math.exp(-i / (ctx.sampleRate * 0.15));
+            data[i] = (Math.random() * 2 - 1) * envelope * 0.3;
+          }
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          const filter = ctx.createBiquadFilter();
+          filter.type = "highpass";
+          filter.frequency.value = 2000;
+          source.connect(filter);
+          filter.connect(ctx.destination);
+          source.start();
+        } catch (e) { console.warn("somDistribuicao falhou:", e); }
+      }
+      function somVitoria() {
+        const notas = [523, 659, 784, 1047, 784, 1047, 1319];
+        notas.forEach((n, i) => tocarNota(n, 0.25, "triangle", 0.3, i * 0.15));
+      }
+      function somErro() { tocarNota(200, 0.15, "square", 0.2, 0); tocarNota(150, 0.2, "square", 0.2, 0.15); }
+
+      // ============================================
+      // SISTEMA DE ANIMAÇÃO
+      // ============================================
+      let ultimaJogadaVista = 0;
+
+      function mostrarAnimacaoJogada(jogada) {
+        if (!jogada || jogada.timestamp <= ultimaJogadaVista) return;
+        ultimaJogadaVista = jogada.timestamp;
+        const antigo = document.getElementById("overlay-jogada");
+        if (antigo) antigo.remove();
+        const overlay = document.createElement("div");
+        overlay.id = "overlay-jogada";
+        overlay.dataset.recebido = Date.now();
+        overlay.innerHTML = `
+          <div class="animacao-container">
+            <div class="animacao-jogador">${jogada.nomeJogador}</div>
+            <div class="animacao-acao">${jogada.textoAcao}</div>
+            <div class="animacao-cartas">
+              ${(jogada.cartas || []).map((c) => mostrarCartaAnimacao(c)).join("")}
+            </div>
+          </div>`;
+        document.body.appendChild(overlay);
+        try {
+          if (jogada.tipo === "captura") somCaptura();
+          else if (jogada.tipo === "escopa") somEscopa();
+          else if (jogada.tipo === "descarte") somJogada();
+          else if (jogada.tipo === "distribuicao") somDistribuicao();
+          else if (jogada.tipo === "vitoria") somVitoria();
+        } catch (e) { console.warn("Som na animação falhou:", e); }
+        setTimeout(() => {
+          const el = document.getElementById("overlay-jogada");
+          if (el) { el.classList.add("sumindo"); setTimeout(() => el.remove(), 500); }
+        }, 2500);
+      }
+
+      function mostrarCartaAnimacao(carta) {
+        const cor = carta.naipe === "Copas" || carta.naipe === "Ouros" ? "vermelha" : "preta";
+        const idf = { Ás: "A", Dama: "Q", Valete: "J", Rei: "K" };
+        const letra = idf[carta.nome] || carta.nome;
+        return `<div class="carta-animada ${cor}">
+          <div class="carta-topo"><span>${letra}</span><span>${carta.simbolo}</span></div>
+          <div class="carta-centro">${carta.simbolo}</div>
+          <div class="carta-topo inverte"><span>${letra}</span><span>${carta.simbolo}</span></div>
+        </div>`;
+      }
+
+      async function registrarJogada(tipo, cartas, nomeJogador, textoAcao) {
+        const jogada = { tipo, cartas: cartas || [], nomeJogador, textoAcao, timestamp: Date.now() };
+        try { await update(ref(db, "salas/" + salaAtual), { ultimaJogada: jogada }); }
+        catch (e) { console.error("Erro ao registrar jogada:", e); }
+        mostrarAnimacaoJogada(jogada);
+      }
+
+      function limparOverlayVencido() {
+        const ov = document.getElementById("overlay-jogada");
+        if (ov && Date.now() - Number(ov.dataset.recebido || 0) > 3500) ov.remove();
+      }
+
+      // ============================================
+      // FUNÇÕES AUXILIARES
+      // ============================================
+      function normalizarJogador(j) {
+        if (!j) return null;
+        return {
+          id: j.id || "", nome: j.nome || "Jogador",
+          numeroJogador: Number(j.numeroJogador) || 99,
+          mao: Array.isArray(j.mao) ? j.mao : [],
+          capturadas: Array.isArray(j.capturadas) ? j.capturadas : [],
+          escopas: Number(j.escopas) || 0,
+          pontosRodada: Number(j.pontosRodada) || 0,
+          pontos: Number(j.pontos) || 0,
+        };
+      }
+
+      const gerarIdJogador = () => "jogador_" + Math.random().toString(36).substr(2, 9);
+      const gerarCodigoSala = () => {
+        const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let c = "";
+        for (let i = 0; i < 6; i++) c += chars.charAt(Math.floor(Math.random() * chars.length));
+        return c;
+      };
+      function salvarSessao() {
+        sessionStorage.setItem("escopa_sala", salaAtual);
+        sessionStorage.setItem("escopa_jogadorId", jogadorId);
+        sessionStorage.setItem("escopa_criadorId", criadorId);
+      }
+
+      function getMeuJogador() {
+        const idx = jogadores.findIndex((j) => j.id === jogadorId);
+        if (idx === -1) return null;
+        return { jogador: jogadores[idx], indice: idx };
+      }
+
+      function ehCriador() { return jogadorId === criadorId; }
+
+      function criarBaralho() {
+        baralho = [];
+        naipes.forEach((n) => cartas.forEach((c) =>
+          baralho.push({ nome: c.nome, valor: c.valor, naipe: n.nome, simbolo: n.simbolo })
+        ));
+        for (let i = baralho.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [baralho[i], baralho[j]] = [baralho[j], baralho[i]];
+        }
+      }
+
+      function mostrarCarta(carta, indice, origem) {
+        const cor = carta.naipe === "Copas" || carta.naipe === "Ouros" ? "vermelha" : "preta";
+        const sel = (origem === "mao" && cartaSelecionada === indice) ||
+                    (origem === "mesa" && cartasMesaSelecionadas.includes(indice));
+        const idf = { Ás: "A", Dama: "Q", Valete: "J", Rei: "K" };
+        const letra = idf[carta.nome] || carta.nome;
+        const fig = ["Dama", "Valete", "Rei"].includes(carta.nome);
+        return `<span class="carta ${cor} ${sel ? "selecionada" : ""} ${fig ? "carta-figura" : ""}"
+          data-origem="${origem}" data-indice="${indice}">
+          <span class="carta-topo"><span class="carta-nome">${letra}</span><span class="carta-naipe">${carta.simbolo}</span></span>
+          ${fig ? `<span class="medalhao-figura"><span class="letra-figura">${letra}</span><span class="naipe-figura">${carta.simbolo}</span></span>`
+                : `<span class="carta-simbolo">${carta.simbolo}</span>`}
+          <span class="carta-valor">${letra}</span></span>`;
+      }
+
+      function mostrarVersoCarta() {
+        return `<span class="carta carta-verso"><span class="verso-moldura">
+          <span class="verso-ornamento">✦</span><span class="verso-titulo">ESCOPA</span>
+          <span class="verso-numero">DE 15</span><span class="verso-simbolo">♠</span>
+          <span class="verso-ornamento inferior">✦</span></span></span>`;
+      }
+
+      // ============================================
+      // CRIAR / ENTRAR NA SALA
+      // ============================================
+      document.getElementById("btn-criar-sala").addEventListener("click", () => {
+        const nome = prompt("Qual seu nome? (Jogador 1)");
+        const nomeFinal = nome && nome.trim() ? nome.trim() : "Jogador 1";
+        salaAtual = gerarCodigoSala();
+        jogadorId = gerarIdJogador();
+        criadorId = jogadorId;
+        salvarSessao();
+        console.log("🆕 Sala criada:", salaAtual, "| Criador:", criadorId);
+        set(ref(db, "salas/" + salaAtual), {
+          criadoEm: Date.now(), estado: "aguardando", jogadores: {},
+          criadorId: criadorId,
+          baralho: [], mesa: [], distribuicoes: 0, jogadorAtual: 0,
+          limitePartida: 20, indiceDistribuidor: 0, proximoDistribuidor: null,
+          ultimoCapturador: null, rodadaEncerrada: false, vencedorPartida: null,
+        });
+        set(ref(db, "salas/" + salaAtual + "/jogadores/" + jogadorId), {
+          id: jogadorId, nome: nomeFinal, numeroJogador: 1,
+          mao: [], capturadas: [], escopas: 0, pontosRodada: 0, pontos: 0,
+        });
+        mostrarTelaEspera(salaAtual);
+        observarSala(salaAtual);
+      });
+
+      document.getElementById("btn-entrar-sala").addEventListener("click", () => {
+        const codigoSala = document.getElementById("codigo-sala").value.trim().toUpperCase();
+        if (!codigoSala) { alert("Digite o código da sala!"); return; }
+        entrarNaSala(codigoSala);
+      });
+
+      function entrarNaSala(codigoSala) {
+        get(ref(db, "salas/" + codigoSala)).then((snap) => {
+          if (!snap.exists()) { alert("Sala não encontrada!"); return; }
+          const dados = snap.val();
+          const ids = Object.keys(dados.jogadores || {});
+          if (jogadorId && ids.includes(jogadorId)) {
+            salaAtual = codigoSala;
+            criadorId = dados.criadorId || ids[0];
+            salvarSessao();
+            mostrarTelaEspera(codigoSala);
+            observarSala(codigoSala);
+            return;
+          }
+          if (dados.estado !== "aguardando") { alert("Jogo já começou!"); return; }
+          if (ids.length >= 4) { alert("Sala cheia!"); return; }
+          const nome = prompt(`Qual seu nome? (Jogador ${ids.length + 1})`);
+          const nomeFinal = nome && nome.trim() ? nome.trim() : `Jogador ${ids.length + 1}`;
+          salaAtual = codigoSala;
+          criadorId = dados.criadorId || ids[0];
+          jogadorId = gerarIdJogador();
+          salvarSessao();
+          console.log("👋 Entrando:", codigoSala, "| Ordem:", ids.length + 1, "| Nome:", nomeFinal);
+          set(ref(db, "salas/" + codigoSala + "/jogadores/" + jogadorId), {
+            id: jogadorId, nome: nomeFinal, numeroJogador: ids.length + 1,
+            mao: [], capturadas: [], escopas: 0, pontosRodada: 0, pontos: 0,
+          });
+          mostrarTelaEspera(codigoSala);
+          observarSala(codigoSala);
+        });
+      }
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const codigoURL = urlParams.get("sala");
+      if (codigoURL) {
+        entrarNaSala(codigoURL.toUpperCase());
+      } else if (salaAtual && jogadorId) {
+        get(ref(db, "salas/" + salaAtual)).then((snap) => {
+          if (!snap.exists()) { sessionStorage.clear(); return; }
+          const dados = snap.val();
+          if (Object.keys(dados.jogadores || {}).includes(jogadorId)) {
+            criadorId = dados.criadorId || Object.keys(dados.jogadores)[0];
+            salvarSessao();
+            mostrarTelaEspera(salaAtual);
+            observarSala(salaAtual);
+          } else sessionStorage.clear();
+        });
+      }
+
+      window.addEventListener("pageshow", (e) => {
+        if (e.persisted && salaAtual) location.reload();
+      });
+
+      function mostrarTelaEspera(codigoSala) {
+        const link = window.location.origin + window.location.pathname + "?sala=" + codigoSala;
+        const souCriador = ehCriador();
+        document.getElementById("tela-inicial").innerHTML = `
+          <h2>Sala: ${codigoSala}</h2>
+          <p>Aguardando jogadores... (mínimo 2, máximo 4)</p>
+          <div id="lista-jogadores-espera"></div>
+          ${souCriador ? `
+            <div class="configuracoes-sala">
+              <label for="limite-partida-sala">Limite de pontos:</label>
+              <input type="number" id="limite-partida-sala" value="20" min="1" max="100">
+            </div>
+            <button id="btn-iniciar-jogo" style="display:none;">INICIAR JOGO</button>
+            <p class="info-link">
+              <strong>Link da sala:</strong><br>
+              <input type="text" id="link-sala" readonly value="${link}">
+              <button id="btn-copiar-link">COPIAR LINK</button>
+            </p>
+          ` : `<p style="color:#f5d778;">Aguardando o criador iniciar o jogo...</p>`}
+        `;
+        if (souCriador) {
+          document.getElementById("btn-copiar-link").addEventListener("click", () => {
+            const i = document.getElementById("link-sala");
+            i.select(); document.execCommand("copy"); alert("Link copiado!");
+          });
+          document.getElementById("btn-iniciar-jogo").addEventListener("click", iniciarJogo);
+        }
+      }
+
+      // ============================================
+      // OBSERVAR SALA (lê de salas/CODIGO/ - NÃO de /estado)
+      // ============================================
+      function observarSala(codigoSala) {
+        onValue(ref(db, "salas/" + codigoSala), (snap) => {
+          const dados = snap.val();
+          if (!dados) return;
+          jogadores = Object.values(dados.jogadores || {})
+            .map(normalizarJogador)
+            .filter((j) => j !== null)
+            .sort((a, b) => a.numeroJogador - b.numeroJogador);
+          if (dados.criadorId) criadorId = dados.criadorId;
+
+          const lista = document.getElementById("lista-jogadores-espera");
+          if (lista) {
+            lista.innerHTML = jogadores.map((j) => `
+              <div class="cartao-jogador">
+                <strong>${j.nome}${j.id === jogadorId ? " (você)" : ""}</strong>
+                <span class="status-jogador">Conectado ✓</span>
+              </div>
+            `).join("");
+            if (ehCriador()) {
+              const btn = document.getElementById("btn-iniciar-jogo");
+              if (btn) btn.style.display = jogadores.length >= 2 ? "block" : "none";
+            }
+          }
+
+          if (dados.estado === "jogando") {
+            baralho = Array.isArray(dados.baralho) ? dados.baralho : [];
+            mesa = Array.isArray(dados.mesa) ? dados.mesa : [];
+            distribuicoes = Number(dados.distribuicoes) || 0;
+            jogadorAtual = dados.jogadorAtual !== undefined ? Number(dados.jogadorAtual) : 0;
+            limitePartida = Number(dados.limitePartida) || 20;
+            indiceDistribuidor = dados.indiceDistribuidor !== undefined ? Number(dados.indiceDistribuidor) : 0;
+            proximoDistribuidor = dados.proximoDistribuidor !== undefined ? dados.proximoDistribuidor : null;
+            ultimoCapturador = dados.ultimoCapturador !== undefined ? dados.ultimoCapturador : null;
+            rodadaEncerrada = dados.rodadaEncerrada || false;
+            vencedorPartida = dados.vencedorPartida !== undefined ? dados.vencedorPartida : null;
+            resultadoRodada = Array.isArray(dados.resultadoRodada) ? dados.resultadoRodada : [];
+            if (dados.ultimaJogada && dados.ultimaJogada.timestamp > ultimaJogadaVista) {
+              mostrarAnimacaoJogada(dados.ultimaJogada);
+            }
+            limparOverlayVencido();
+            if (rodadaEncerrada) mostrarResultadoRodada();
+            else renderizarTela();
+          }
+        });
+      }
+
+      // ============================================
+      // INICIAR JOGO
+      // ============================================
+      function iniciarJogo() {
+        if (!ehCriador()) { alert("Somente o criador pode iniciar o jogo!"); return; }
+        if (jogadores.length < 2) { alert("Precisa de pelo menos 2 jogadores!"); return; }
+        const limite = Number(document.getElementById("limite-partida-sala").value) || 20;
+        indiceDistribuidor = Math.floor(Math.random() * jogadores.length);
+        alert(`🎲 Sorteio: ${jogadores[indiceDistribuidor].nome} será o distribuidor!`);
+        criarBaralho();
+        mesa = []; ultimoCapturador = null;
+        jogadores.forEach((j) => { j.mao = []; j.capturadas = []; j.escopas = 0; j.pontosRodada = 0; });
+        for (let i = 0; i < 4; i++) mesa.push(baralho.pop());
+        if (mesa.reduce((t, c) => t + c.valor, 0) === 15) {
+          const d = jogadores[indiceDistribuidor];
+          d.capturadas.push(...mesa); d.escopas++;
+          ultimoCapturador = indiceDistribuidor; mesa = [];
+        }
+        jogadores.forEach((j) => { j.mao = []; });
+        for (let i = 1; i <= jogadores.length; i++) {
+          const idx = (indiceDistribuidor + i) % jogadores.length;
+          for (let c = 0; c < 3; c++) jogadores[idx].mao.push(baralho.pop());
+        }
+        distribuicoes = 1;
+        jogadorAtual = (indiceDistribuidor + 1) % jogadores.length;
+        cartaSelecionada = null; cartasMesaSelecionadas = [];
+        update(ref(db, "salas/" + salaAtual), {
+          estado: "jogando", limitePartida: limite,
+          indiceDistribuidor: indiceDistribuidor, jogadorAtual: jogadorAtual,
+          baralho: baralho, mesa: mesa, distribuicoes: distribuicoes,
+          jogadores: Object.fromEntries(jogadores.map((j) => [j.id, j])),
+        }).then(() => {
+          console.log("✅ Jogo iniciado. Jogador atual:", jogadores[jogadorAtual]?.nome);
+          renderizarTela();
+          registrarJogada("distribuicao", [], "Sistema", "🎴 NOVA DISTRIBUIÇÃO");
+        }).catch((erro) => {
+          console.error("❌ Erro ao salvar jogo:", erro);
+          alert("Erro ao iniciar o jogo. Tente novamente.");
+        });
+      }
+
+      // ============================================
+      // DISTRIBUIR CARTAS (próximas rodadas)
+      // ============================================
+      function distribuirCartas(inicio = false) {
+        if (rodadaEncerrada) return;
+        if (inicio) {
+          mesa = []; ultimoCapturador = null;
+          jogadores.forEach((j) => { j.mao = []; j.capturadas = []; j.escopas = 0; j.pontosRodada = 0; });
+          for (let i = 0; i < 4; i++) mesa.push(baralho.pop());
+          if (mesa.reduce((t, c) => t + c.valor, 0) === 15) {
+            const d = jogadores[indiceDistribuidor];
+            d.capturadas.push(...mesa); d.escopas++;
+            ultimoCapturador = indiceDistribuidor; mesa = [];
+          }
+        } else {
+          const todosSemCartas = jogadores.every((j) => !j.mao || j.mao.length === 0);
+          if (!todosSemCartas) return;
+          if (baralho.length < jogadores.length * 3) { encerrarRodada(); return; }
+        }
+        jogadores.forEach((j) => { j.mao = []; });
+        for (let i = 1; i <= jogadores.length; i++) {
+          const idx = (indiceDistribuidor + i) % jogadores.length;
+          for (let c = 0; c < 3; c++) jogadores[idx].mao.push(baralho.pop());
+        }
+        distribuicoes++;
+        jogadorAtual = (indiceDistribuidor + 1) % jogadores.length;
+        cartaSelecionada = null; cartasMesaSelecionadas = [];
+        salvarEstadoJogo();
+        renderizarTela();
+      }
+
+      function salvarEstadoJogo() {
+        update(ref(db, "salas/" + salaAtual), {
+          jogadores: Object.fromEntries(jogadores.map((j) => [j.id, j])),
+          baralho: baralho || [],
+          mesa: mesa || [],
+          distribuicoes: distribuicoes || 0,
+          jogadorAtual: jogadorAtual || 0,
+          indiceDistribuidor: indiceDistribuidor || 0,
+          proximoDistribuidor: proximoDistribuidor !== undefined ? proximoDistribuidor : null,
+          ultimoCapturador: ultimoCapturador !== undefined ? ultimoCapturador : null,
+          rodadaEncerrada: rodadaEncerrada || false,
+          vencedorPartida: vencedorPartida !== undefined ? vencedorPartida : null,
+          resultadoRodada: resultadoRodada || [],
+        });
+      }
+
+      // ============================================
+      // RENDERIZAÇÃO
+      // ============================================
+      function renderizarTela() {
+        const meu = getMeuJogador();
+        if (!meu) {
+          document.getElementById("tela-inicial").innerHTML = `
+            <h2>⚠️ Erro de sincronização</h2>
+            <p>Seu jogador não foi encontrado na sala.</p>
+            <button onclick="location.reload()">RECARREGAR PÁGINA</button>`;
+          return;
+        }
+        const jogador = meu.jogador;
+        const todosSemCartas = jogadores.every((j) => !j.mao || j.mao.length === 0);
+        const ehMinhaVez = jogadorAtual === meu.indice;
+        const ehDistribuidor = meu.indice === indiceDistribuidor;
+        const jogadoresOrdenados = [];
+        for (let i = 0; i < jogadores.length; i++) {
+          const idx = (indiceDistribuidor + i) % jogadores.length;
+          jogadoresOrdenados.push(jogadores[idx]);
+        }
+        document.getElementById("tela-inicial").innerHTML = `
+          <div class="mesa-jogo">
+            <div class="area-superior">
+              <div class="info-partida"><strong>ESCOPA DE 15</strong> • Sala: ${salaAtual} • Limite: ${limitePartida} pts</div>
+              <div class="placar-jogadores">
+                ${jogadoresOrdenados.map((j) => {
+                  const idxOriginal = jogadores.findIndex((jog) => jog.id === j.id);
+                  const ehDistribuidorCard = idxOriginal === indiceDistribuidor;
+                  const ehVez = idxOriginal === jogadorAtual && !todosSemCartas;
+                  return `
+                    <div class="cartao-jogador ${ehVez ? "jogador-da-vez" : ""} ${ehDistribuidorCard ? "distribuidor" : ""}">
+                      <strong>${j.nome}${j.id === jogadorId ? " (você)" : ""}</strong>
+                      <span class="pontos-jogador">${j.pontos || 0} pts</span>
+                      ${ehDistribuidorCard ? '<span class="indicador-distribuidor">DISTRIBUIDOR</span>' : ""}
+                      ${ehVez ? '<span class="indicador-vez">VEZ</span>' : ""}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+            <div class="area-central">
+              <div class="cartas cartas-mesa">
+                ${mesa.length === 0 ? '<em style="color:#f5d778">Mesa vazia</em>' : mesa.map((c, i) => mostrarCarta(c, i, "mesa")).join("")}
+              </div>
+              <div class="area-baralho">
+                <div class="monte-cartas">${baralho.length > 0 ? mostrarVersoCarta() : ""}</div>
+                <div class="info-baralho"><strong>BARALHO</strong><span>${baralho.length} cartas</span><span>Dist. #${distribuicoes}</span></div>
+              </div>
+            </div>
+            <div class="area-inferior">
+              ${todosSemCartas ? `
+                <div class="aviso-distribuir">
+                  <span>Todos terminaram suas cartas!</span>
+                  ${ehDistribuidor ? '<button id="btn-distribuir">DISTRIBUIR PRÓXIMAS CARTAS</button>'
+                    : `<em>Aguardando ${jogadores[indiceDistribuidor].nome} distribuir...</em>`}
+                </div>
+              ` : `
+                <div class="controles-jogador">
+                  ${ehMinhaVez ? `
+                    <button id="btn-capturar">CONFIRMAR CAPTURA</button>
+                    <button id="btn-descartar">DESCARTAR CARTA</button>
+                  ` : ""}
+                  <div class="cartas cartas-mao">
+                    ${(jogador.mao || []).map((c, i) => mostrarCarta(c, i, "mao")).join("")}
+                  </div>
+                  ${ehMinhaVez ? "" : `<em>Aguardando vez de ${jogadores[jogadorAtual]?.nome || "..."}...</em>`}
+                </div>
+                <div class="turno-atual">Vez de: <strong>${jogadores[jogadorAtual]?.nome || "..."}</strong></div>
+              `}
+            </div>
+          </div>
+        `;
+        if (cartaSelecionada !== null) {
+          const cartaMao = document.querySelector(`.carta[data-origem="mao"][data-indice="${cartaSelecionada}"]`);
+          if (cartaMao) cartaMao.classList.add("selecionada");
+        }
+        cartasMesaSelecionadas.forEach((idx) => {
+          const cartaMesa = document.querySelector(`.carta[data-origem="mesa"][data-indice="${idx}"]`);
+          if (cartaMesa) cartaMesa.classList.add("selecionada");
+        });
+        anexarEventos(ehMinhaVez, ehDistribuidor);
+      }
+
+      function anexarEventos(ehMinhaVez, ehDistribuidor) {
+        document.querySelectorAll(".carta[data-origem='mao']").forEach((el) => {
+          el.replaceWith(el.cloneNode(true));
+        });
+        document.querySelectorAll(".carta[data-origem='mesa']").forEach((el) => {
+          el.replaceWith(el.cloneNode(true));
+        });
+        if (ehMinhaVez) {
+          document.querySelectorAll(".carta[data-origem='mao']").forEach((el) =>
+            el.addEventListener("click", () => {
+              cartaSelecionada = Number(el.dataset.indice);
+              cartasMesaSelecionadas = [];
+              renderizarTela();
+            })
+          );
+          document.querySelectorAll(".carta[data-origem='mesa']").forEach((el) =>
+            el.addEventListener("click", () => {
+              const i = Number(el.dataset.indice);
+              cartasMesaSelecionadas = cartasMesaSelecionadas.includes(i)
+                ? cartasMesaSelecionadas.filter((x) => x !== i)
+                : [...cartasMesaSelecionadas, i];
+              renderizarTela();
+            })
+          );
+          const bc = document.getElementById("btn-capturar");
+          const bd = document.getElementById("btn-descartar");
+          if (bc) bc.addEventListener("click", tentarCaptura);
+          if (bd) bd.addEventListener("click", descartarCarta);
+        }
+        const bdist = document.getElementById("btn-distribuir");
+        if (bdist && ehDistribuidor) {
+          bdist.addEventListener("click", () => { distribuirCartas(false); });
+        }
+      }
+
+      // ============================================
+      // JOGADAS (descarte e captura)
+      // ============================================
+      function descartarCarta() {
+        if (cartaSelecionada === null) { alert("Selecione uma carta para descartar!"); somErro(); return; }
+        const meu = getMeuJogador();
+        if (!meu) { alert("Erro de sincronização!"); return; }
+        const jogador = meu.jogador;
+        const carta = jogador.mao[cartaSelecionada];
+        if (!carta) { alert("Carta não encontrada!"); somErro(); return; }
+
+        console.log("🃏 Descartando:", carta.nome, carta.naipe);
+
+        mesa.push(carta);
+        jogador.mao.splice(cartaSelecionada, 1);
+        ultimoCapturador = null;
+        cartaSelecionada = null;
+        cartasMesaSelecionadas = [];
+        jogadorAtual = (jogadorAtual + 1) % jogadores.length;
+
+        console.log("📍 Novo jogador atual:", jogadores[jogadorAtual].nome);
+        salvarEstadoJogo();
+        renderizarTela();
+        registrarJogada("descarte", [carta], jogador.nome, "descartou");
+      }
+
+      function tentarCaptura() {
+        if (cartaSelecionada === null) { alert("Selecione uma carta da sua mão!"); somErro(); return; }
+        if (cartasMesaSelecionadas.length === 0) { alert("Selecione cartas da mesa!"); somErro(); return; }
+        const meu = getMeuJogador();
+        if (!meu) { alert("Erro de sincronização!"); return; }
+        const jogador = meu.jogador;
+        const cartaMao = (jogador.mao || [])[cartaSelecionada];
+        if (!cartaMao) { alert("Carta da mão não encontrada!"); somErro(); return; }
+
+        const somaMesa = cartasMesaSelecionadas.reduce((t, i) => t + (mesa[i]?.valor || 0), 0);
+        const sel = cartasMesaSelecionadas.map((i) => mesa[i]).filter((c) => c);
+
+        console.log("🎯 Captura:", cartaMao.valor, "+", somaMesa, "=", cartaMao.valor + somaMesa);
+
+        if (cartaMao.valor + somaMesa !== 15) {
+          alert(`Inválido! ${cartaMao.valor} + ${somaMesa} = ${cartaMao.valor + somaMesa} (precisa dar 15)`);
+          somErro();
+          return;
+        }
+
+        jogador.capturadas.push(cartaMao, ...sel);
+        jogador.mao.splice(cartaSelecionada, 1);
+        sel.forEach((c) => { const i = mesa.indexOf(c); if (i > -1) mesa.splice(i, 1); });
+        ultimoCapturador = meu.indice;
+        const fezEscopa = mesa.length === 0;
+        if (fezEscopa) jogador.escopas++;
+
+        cartaSelecionada = null;
+        cartasMesaSelecionadas = [];
+        jogadorAtual = (jogadorAtual + 1) % jogadores.length;
+
+        console.log("✅ Captura executada. Escopa?", fezEscopa);
+        salvarEstadoJogo();
+        renderizarTela();
+        registrarJogada(
+          fezEscopa ? "escopa" : "captura",
+          [cartaMao, ...sel],
+          jogador.nome,
+          fezEscopa ? "🎯 ESCOPA!" : "✓ CAPTUROU 15!"
+        );
+      }
+
+      // ============================================
+      // FIM DE RODADA / PONTUAÇÃO
+      // ============================================
+      function encerrarRodada() {
+        rodadaEncerrada = true;
+        if (mesa.length > 0 && ultimoCapturador !== null && jogadores[ultimoCapturador]) {
+          jogadores[ultimoCapturador].capturadas.push(...mesa); mesa = [];
+        }
+        proximoDistribuidor = (indiceDistribuidor + 1) % jogadores.length;
+        calcularPontuacao();
+        mostrarResultadoRodada();
+      }
+
+      function calcularPontuacao() {
+        const est = jogadores.map((j) => {
+          const c = j.capturadas || [];
+          return {
+            nome: j.nome,
+            ouros: c.filter((x) => x.naipe === "Ouros").length,
+            totalCartas: c.length,
+            setes: c.filter((x) => x.valor === 7).length,
+            escopas: j.escopas || 0, pontoEscopas: j.escopas || 0,
+            pontoMaiorOuros: 0, pontoMaiorCartas: 0, pontoMaiorSetes: 0,
+            pontoAsOuros: c.some((x) => x.nome === "Ás" && x.naipe === "Ouros") ? 1 : 0,
+            pontoSeteOuros: c.some((x) => x.valor === 7 && x.naipe === "Ouros") ? 1 : 0,
+            pontoReiOuros: c.some((x) => x.nome === "Rei" && x.naipe === "Ouros") ? 1 : 0,
+            pontosRodada: 0,
+          };
+        });
+        [["ouros", "pontoMaiorOuros"], ["totalCartas", "pontoMaiorCartas"], ["setes", "pontoMaiorSetes"]]
+          .forEach(([campo, ponto]) => {
+            const m = Math.max(...est.map((j) => j[campo]));
+            const g = est.filter((j) => j[campo] === m);
+            if (g.length === 1) g[0][ponto] = 1;
+          });
+        est.forEach((j) => {
+          j.pontosRodada = j.pontoEscopas + j.pontoMaiorOuros + j.pontoMaiorCartas +
+            j.pontoMaiorSetes + j.pontoAsOuros + j.pontoSeteOuros + j.pontoReiOuros;
+        });
+        est.forEach((e, i) => {
+          jogadores[i].pontosRodada = e.pontosRodada;
+          jogadores[i].pontos = (jogadores[i].pontos || 0) + e.pontosRodada;
+        });
+        resultadoRodada = est;
+        const cls = jogadores.filter((j) => j.pontos >= limitePartida);
+        if (cls.length) {
+          const m = Math.max(...cls.map((j) => j.pontos));
+          const mel = cls.filter((j) => j.pontos === m);
+          vencedorPartida = mel.length === 1 ? mel[0].nome : "EMPATE";
+        } else vencedorPartida = null;
+        rodadaEncerrada = true;
+        salvarEstadoJogo();
+      }
+
+      function mostrarResultadoRodada() {
+        document.getElementById("tela-inicial").innerHTML = `
+          <h2>Resultado da rodada</h2>
+          <h3>Distribuidor desta rodada: ${jogadores[indiceDistribuidor]?.nome || "..."}</h3>
+          <p>Próximo distribuidor: ${jogadores[proximoDistribuidor]?.nome || "..."}</p>
+          <h3>Estatísticas dos jogadores</h3>
+          <table border="1" cellpadding="7" cellspacing="0">
+            <tr><th>Jogador</th><th>Ouros</th><th>Cartas</th><th>Setes</th><th>Escopas</th></tr>
+            ${jogadores.map((j, i) => `
+              <tr><td>${j.nome}</td><td>${resultadoRodada[i]?.ouros || 0}</td>
+              <td>${resultadoRodada[i]?.totalCartas || 0}</td><td>${resultadoRodada[i]?.setes || 0}</td>
+              <td>${resultadoRodada[i]?.escopas || 0}</td></tr>
+            `).join("")}
+          </table>
+          <h3>Pontuação detalhada</h3>
+          <table border="1" cellpadding="7" cellspacing="0">
+            <tr><th>Jogador</th><th>Escopas</th><th>Mais Ouros</th><th>Mais Cartas</th><th>Mais Setes</th>
+            <th>Ás ♦</th><th>7 ♦</th><th>Rei ♦</th><th>Pontos</th><th>Total</th></tr>
+            ${jogadores.map((j, i) => {
+              const r = resultadoRodada[i] || {};
+              return `<tr><td>${j.nome}</td><td>${r.pontoEscopas || 0}</td>
+                <td>${r.pontoMaiorOuros || 0}</td><td>${r.pontoMaiorCartas || 0}</td>
+                <td>${r.pontoMaiorSetes || 0}</td><td>${r.pontoAsOuros || 0}</td>
+                <td>${r.pontoSeteOuros || 0}</td><td>${r.pontoReiOuros || 0}</td>
+                <td><strong>${r.pontosRodada || 0}</strong></td>
+                <td><strong>${j.pontos || 0}</strong></td></tr>`;
+            }).join("")}
+          </table>
+          <h3>Placar acumulado</h3>
+          ${jogadores.map((j) => `<p><strong>${j.nome}:</strong> ${j.pontos || 0} pontos</p>`).join("")}
+          ${vencedorPartida !== null
+            ? (vencedorPartida === "EMPATE" ? `<h2>Partida empatada!</h2>` : `<h2>VENCEDOR: ${vencedorPartida}!</h2>`) +
+              `<button id="btn-nova-partida-final">NOVA PARTIDA</button>`
+            : `<h3>Ninguém atingiu o limite de ${limitePartida} pontos.</h3>
+               <p>Próximo distribuidor: <strong>${jogadores[proximoDistribuidor]?.nome || "..."}</strong></p>
+               <button id="btn-proxima-rodada">INICIAR PRÓXIMA RODADA</button>`}
+        `;
+        const bp = document.getElementById("btn-proxima-rodada");
+        const bn = document.getElementById("btn-nova-partida-final");
+        if (bp) bp.addEventListener("click", iniciarProximaRodada);
+        if (bn) bn.addEventListener("click", () => { sessionStorage.clear(); location.reload(); });
+      }
+
+      function iniciarProximaRodada() {
+        indiceDistribuidor = proximoDistribuidor;
+        cartaSelecionada = null; cartasMesaSelecionadas = [];
+        mesa = []; distribuicoes = 0; ultimoCapturador = null;
+        rodadaEncerrada = false; resultadoRodada = []; vencedorPartida = null;
+        jogadores.forEach((j) => { j.mao = []; j.capturadas = []; j.escopas = 0; j.pontosRodada = 0; });
+        criarBaralho();
+        distribuirCartas(true);
+      }
+
+      // ============================================
+      // BOTÃO DE SOM + VIGIAS
+      // ============================================
+      document.getElementById("btn-som").addEventListener("click", () => {
+        somAtivo = !somAtivo;
+        sessionStorage.setItem("escopa_som", somAtivo ? "on" : "off");
+        document.getElementById("btn-som").textContent = somAtivo ? "🔊" : "🔇";
+        if (somAtivo) somClique();
+      });
+      document.getElementById("btn-som").textContent = somAtivo ? "🔊" : "🔇";
+      document.addEventListener("click", () => {
+        if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      }, { once: true });
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          const ov = document.getElementById("overlay-jogada");
+          if (ov && Date.now() - Number(ov.dataset.recebido || 0) > 3000) ov.remove();
+        }
+      });
+
+      setInterval(() => {
+        const ov = document.getElementById("overlay-jogada");
+        if (ov && Date.now() - Number(ov.dataset.recebido || 0) > 4000) {
+          ov.remove();
+          console.warn("🛡️ Failsafe removeu overlay preso");
+        }
+      }, 2000);
+    </script>
+  </body>
+</html>
